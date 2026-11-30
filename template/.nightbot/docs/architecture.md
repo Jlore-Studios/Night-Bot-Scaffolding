@@ -4,7 +4,7 @@
 
 | Piece | Where | Holds | Does |
 |---|---|---|---|
-| `nightbot-events.yml` | GitHub's runner, on every comment, label, review, CI result, and every 10 minutes | the bot's token | answers commands, queues work, starts runs; the sweep releases lost runs and rewrites the status issue |
+| `nightbot-events.yml` | GitHub's runner, on every comment, label, review, CI result, and every 10 minutes | the bot's token | answers commands, queues work, starts runs; the sweep releases lost runs, catches red CI no event reported, and rewrites the status issue |
 | `nightbot-run.yml` `plan` | GitHub's runner | the bot's token, **no model** | picks the next item and provider, claims both, writes `plan.json` |
 | `nightbot-run.yml` `work` | the provider's `runs_on`: GitHub's runner or your machine | **one** model login, a read-only token | the model builds, the checks run, a fresh session reviews, the model fixes; leaves `result.json` and a git bundle |
 | `nightbot-run.yml` `deliver` | GitHub's runner | the bot's token, **no model** | verifies the bundle, pushes, opens the pull request, comments, labels, turns on auto-merge, starts the next run |
@@ -95,5 +95,6 @@ run never holds an item for good. Editing the file by hand is safe while no run 
 | `ci_workflow` fails on the bot's pull request's head | a revision with the failed jobs' logs, up to `max_ci_fixes` |
 | `ci_workflow` fails on its entry in the merge queue (`gh-readonly-queue/…`) | a revision that merges the newest default branch in first, then fixes what failed |
 | (the sweep) the bot's pull request conflicts with the default branch | a revision that merges the default branch in, the model resolving the conflicts |
+| (the sweep) the newest `ci_workflow` run on the bot's pull request's head ended red, and no fix is queued | the same revision a CI failure gets, once per run: the event may never have reached the bot, or a fix changed nothing, and either would leave the pull request waiting on its checks for ever, with auto-merge on |
 | the bot's pull request closes | the item's memory cleared; merged ones go in the history |
 | the schedule | the sweep |
