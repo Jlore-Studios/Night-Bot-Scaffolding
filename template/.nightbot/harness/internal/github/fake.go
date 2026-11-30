@@ -434,6 +434,18 @@ func (f *Fake) ListRuns(file, status string) ([]*Run, error) {
 	return out, nil
 }
 
+func (f *Fake) RunsOn(sha string) ([]*Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []*Run
+	for _, run := range f.Runs {
+		if run.HeadSHA == sha {
+			out = append(out, run)
+		}
+	}
+	return out, nil
+}
+
 func (f *Fake) GetRun(id int64) (*Run, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -474,6 +474,14 @@ func (c *REST) ListRuns(file, status string) ([]*Run, error) {
 	return out.Runs, err
 }
 
+func (c *REST) RunsOn(sha string) ([]*Run, error) {
+	var out struct {
+		Runs []*Run `json:"workflow_runs"`
+	}
+	_, err := c.do(http.MethodGet, c.repo("/actions/runs?head_sha=%s&per_page=50", url.QueryEscape(sha)), nil, &out)
+	return out.Runs, err
+}
+
 func (c *REST) GetRun(id int64) (*Run, error) {
 	run := &Run{}
 	_, err := c.do(http.MethodGet, c.repo("/actions/runs/%d", id), nil, run)

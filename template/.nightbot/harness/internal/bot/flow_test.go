@@ -763,3 +763,44 @@ func TestSetup_WritesTheMergeQueueRuleset(t *testing.T) {
 		t.Fatalf("repo %v, classic protection %v", e.gh.Repo, e.gh.Protected)
 	}
 }
+
+// A red CI run whose event never reached the bot would leave its pull request waiting on its
+// checks for ever, auto-merge on: the sweep hands the head's newest CI run to onCI, which queues
+// its fix once. Green CI, another workflow's red run and an older head's are left alone.
+func TestFlow_TheSweepFixesRedCIWhoseEventNeverCame(t *testing.T) {
+	e := newEnv(t, nil)
+	e.gh.AddIssue("Add hello", "Please.", "boss", "bot:build", "difficulty:medium")
+	p, _ := e.run(PlanOptions{})
+	pr, _ := e.gh.GetPR(mustPR(t, e, p.Branch))
+	if e.gh.AutoMerge[pr.Number] == "" {
+		t.Fatal("the approved change should have auto-merge on")
+	}
+	repo := &struct {
+		FullName string `json:"full_name"`
+	}{FullName: "o/r"}
+	run := func(id int64, name, conclusion, sha string) {
+		e.gh.Runs[id] = &github.Run{ID: id, Name: name, Status: "completed", Conclusion: conclusion,
+			HeadBranch: p.Branch, HeadSHA: sha, HTMLURL: fmt.Sprint("https://ci/", id),
+			CreatedAt: time.Unix(id, 0), HeadRepo: repo}
+	}
+	run(90, "CI", "failure", "0000000000000000000000000000000000000000") // an older head's
+	run(91, "CI", "success", pr.Head.SHA)
+	run(92, "Lint", "failure", pr.Head.SHA)
+	e.bot.Sweep()
+	if slices.Contains(e.gh.LabelsOf(pr.Number), "bot:revise") {
+		t.Fatalf("nothing red on the head's CI: %v", e.gh.LabelsOf(pr.Number))
+	}
+	run(93, "CI", "failure", pr.Head.SHA) // re-run red; its event never came
+	e.bot.Sweep()
+	if !slices.Contains(e.gh.LabelsOf(pr.Number), "bot:revise") || e.state().Peek(pr.Number).CIRun != 93 ||
+		!e.gh.HasComment(pr.Number, "CI failed ([run](https://ci/93)); queued a fix (1 of") {
+		t.Fatalf("labels %v, comments %q", e.gh.LabelsOf(pr.Number), e.gh.CommentsOn(pr.Number))
+	}
+	comments := len(e.gh.CommentsOn(pr.Number))
+	e.bot.Sweep()                             // queued already
+	e.gh.RemoveLabel(pr.Number, "bot:revise") // and with the label gone, the same run is not fixed twice
+	e.bot.Sweep()
+	if len(e.gh.CommentsOn(pr.Number)) != comments || e.state().Peek(pr.Number).CIFixes != 1 {
+		t.Fatalf("one fix per run: %q", e.gh.CommentsOn(pr.Number))
+	}
+}

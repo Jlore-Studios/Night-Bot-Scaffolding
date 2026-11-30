@@ -31,20 +31,7 @@ type Event struct {
 	Label       *github.Label `json:"label"`
 	Assignee    *github.User  `json:"assignee"`
 	Sender      github.User   `json:"sender"`
-	WorkflowRun *struct {
-		ID         int64  `json:"id"`
-		Name       string `json:"name"`
-		Conclusion string `json:"conclusion"`
-		HeadBranch string `json:"head_branch"`
-		HeadSHA    string `json:"head_sha"`
-		HTMLURL    string `json:"html_url"`
-		HeadRepo   *struct {
-			FullName string `json:"full_name"`
-		} `json:"head_repository"`
-		PullRequests []struct {
-			Number int `json:"number"`
-		} `json:"pull_requests"`
-	} `json:"workflow_run"`
+	WorkflowRun *github.Run   `json:"workflow_run"`
 }
 
 // ReadEvent reads the payload GitHub Actions left at GITHUB_EVENT_PATH.

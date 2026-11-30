@@ -74,6 +74,7 @@ func (b *Bot) Sweep() error {
 		})
 	}
 	b.mergeConflicted(st)
+	b.replayRedCI(st)
 	if _, err := b.Store.Update("prune", func(s *state.State) error { s.Prune(b.now()); return nil }); err != nil {
 		b.logf("sweep: prune: %v", err)
 	}
@@ -108,6 +109,45 @@ func (b *Bot) mergeConflicted(st *state.State) {
 		})
 		b.GH.AddLabels(pr.Number, b.Cfg.Label("revise"))
 		b.say(pr.Number, fmt.Sprintf("This conflicts with %s; queued a revision that merges it in.", b.Cfg.DefaultBranch))
+	}
+}
+
+// replayRedCI hands onCI the newest CI run on the head of each of the bot's pull requests when
+// that run ended red. Without it, a pull request whose red CI event never reached the bot, or whose
+// CI fix changed nothing, waits on its checks for ever, with auto-merge on or off. onCI queues one
+// fix per run and counts it toward max_ci_fixes, so a head that stays red goes to a person.
+func (b *Bot) replayRedCI(st *state.State) {
+	open, err := b.GH.ListIssues(b.Cfg.Label("pr"), "open")
+	if err != nil {
+		b.logf("sweep: list the bot's pull requests: %v", err)
+		return
+	}
+	for _, issue := range open {
+		if issue.HasLabel("human") || issue.HasLabel(b.Cfg.Label("revise")) || st.Running[state.Key(issue.Number)] != nil {
+			continue
+		}
+		pr, err := b.GH.GetPR(issue.Number)
+		if err != nil || pr.Head.SHA == "" {
+			continue
+		}
+		runs, err := b.GH.RunsOn(pr.Head.SHA)
+		if err != nil {
+			b.logf("sweep: CI on #%d: %v", pr.Number, err)
+			continue
+		}
+		var newest *github.Run
+		for _, run := range runs {
+			if run.Name == b.Cfg.CIWorkflow && (newest == nil || run.CreatedAt.After(newest.CreatedAt) ||
+				(run.CreatedAt.Equal(newest.CreatedAt) && run.ID > newest.ID)) {
+				newest = run
+			}
+		}
+		if newest == nil || newest.Status != "completed" {
+			continue
+		}
+		if err := b.onCI(&Event{WorkflowRun: newest}); err != nil {
+			b.logf("sweep: CI on #%d: %v", pr.Number, err)
+		}
 	}
 }
 
