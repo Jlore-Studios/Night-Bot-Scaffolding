@@ -64,7 +64,7 @@ func (b *Bot) Handle(name string, ev *Event) error {
 			return nil
 		}
 		return b.onReview(ev)
-	case "issues", "pull_request_target", "pull_request":
+	case "issues", "pull_request":
 		return b.onIssueEvent(ev)
 	case "workflow_run":
 		return b.onCI(ev)

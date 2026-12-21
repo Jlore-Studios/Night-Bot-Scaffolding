@@ -196,8 +196,14 @@ func (c *Config) SecretNames() []string {
 	return names
 }
 
+// forkGuard is the clause that keeps a fork's pull request out of nightbot-events.yml.
+const forkGuard = "github.event.pull_request.head.repo.full_name == github.repository"
+
 // CheckWorkflows holds the workflows to the providers: every secret a provider logs in with must
-// be listed in each NIGHTBOT_SECRETS_SET block, or the planner never sees it set.
+// be listed in each NIGHTBOT_SECRETS_SET block, or the planner never sees it set. It also holds
+// nightbot-events.yml to `pull_request`: GitHub blocks `pull_request_target` in public
+// repositories unless an Actions event policy allows it, and each clause of the job's filter that
+// reads a pull_request event must skip a fork's pull request, whose run has no secrets.
 func (c *Config) CheckWorkflows() error {
 	var problems []string
 	for _, name := range []string{"nightbot-events.yml", "nightbot-run.yml"} {
@@ -205,6 +211,12 @@ func (c *Config) CheckWorkflows() error {
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
 			continue
+		}
+		if strings.Contains(string(data), "pull_request_target") {
+			problems = append(problems, fmt.Sprintf("%s: uses pull_request_target, which GitHub blocks in public repositories by default; use pull_request", name))
+		}
+		if name == "nightbot-events.yml" {
+			problems = append(problems, unguardedPullRequest(name, string(data))...)
 		}
 		for _, secret := range c.SecretNames() {
 			if !strings.Contains(string(data), "secrets."+secret+" != ''") {
@@ -216,6 +228,26 @@ func (c *Config) CheckWorkflows() error {
 		return errors.New("workflows:\n  - " + strings.Join(problems, "\n  - "))
 	}
 	return nil
+}
+
+// unguardedPullRequest names each line of a workflow's expressions that reads a pull_request
+// event without the fork guard on it or one of the next two lines.
+func unguardedPullRequest(name, text string) []string {
+	var problems []string
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if !strings.Contains(line, "github.event_name == 'pull_request'") {
+			continue
+		}
+		guarded := false
+		for j := i; j < len(lines) && j <= i+2; j++ {
+			guarded = guarded || strings.Contains(lines[j], forkGuard)
+		}
+		if !guarded {
+			problems = append(problems, fmt.Sprintf("%s:%d: a pull_request clause without %q, so a fork's pull request would start a run with no secrets", name, i+1, forkGuard))
+		}
+	}
+	return problems
 }
 
 // InWindow says whether t falls inside a provider's schedule.

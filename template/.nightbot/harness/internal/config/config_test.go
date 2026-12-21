@@ -136,3 +136,27 @@ func TestCIRunsInMergeQueue(t *testing.T) {
 		t.Error("no workflow is named Build")
 	}
 }
+
+func TestCheckWorkflows_PullRequestEventsComeFromThisRepositorysBranches(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".github", "workflows")
+	os.MkdirAll(dir, 0o755)
+	run := "name: nightbot-run\n"
+	os.WriteFile(filepath.Join(dir, "nightbot-run.yml"), []byte(run), 0o644)
+	write := func(text string) {
+		os.WriteFile(filepath.Join(dir, "nightbot-events.yml"), []byte(text), 0o644)
+	}
+	cfg := &Config{Root: root, Providers: &Providers{}}
+	write("on:\n  pull_request:\njobs:\n  event:\n    if: >-\n      (github.event_name == 'pull_request'\n        && " + forkGuard + ")\n")
+	if err := cfg.CheckWorkflows(); err != nil {
+		t.Errorf("a guarded clause: %v", err)
+	}
+	write("on:\n  pull_request:\njobs:\n  event:\n    if: github.event_name == 'pull_request' && github.event.action == 'closed'\n")
+	if err := cfg.CheckWorkflows(); err == nil || !strings.Contains(err.Error(), "nightbot-events.yml:5") {
+		t.Errorf("an unguarded clause: %v", err)
+	}
+	write("on:\n  pull_request_target:\n")
+	if err := cfg.CheckWorkflows(); err == nil || !strings.Contains(err.Error(), "pull_request_target") {
+		t.Errorf("pull_request_target: %v", err)
+	}
+}
