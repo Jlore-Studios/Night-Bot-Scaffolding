@@ -59,7 +59,7 @@ jobs:
       secret: ${{ steps.plan.outputs.secret }}
       hosted: ${{ steps.plan.outputs.hosted }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }} # one version of the harness and its config for all three jobs
           persist-credentials: false
@@ -93,7 +93,7 @@ jobs:
           nightbot plan "${args[@]}"
 
       - if: steps.plan.outputs.action != 'none'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: plan
           path: ${{ runner.temp }}/plan/plan.json
@@ -108,7 +108,7 @@ jobs:
       contents: read # the model may read; it writes nothing to GitHub
       actions: read # a CI fix reads the failed jobs' logs
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }} # one version of the harness and its config for all three jobs
           fetch-depth: 0
@@ -118,7 +118,7 @@ jobs:
         with:
           save: "false" # restore only: nothing this job builds may reach the jobs with the bot's token
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: plan
           path: ${{ runner.temp }}/plan
@@ -132,7 +132,7 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP/tmp" >> "$GITHUB_ENV"
 
       - if: needs.plan.outputs.hosted == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -154,7 +154,7 @@ jobs:
         run: exec nightbot work --plan "$RUNNER_TEMP/plan/plan.json" --out "$RUNNER_TEMP/out"
 
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: work
           path: ${{ runner.temp }}/out
@@ -173,7 +173,7 @@ jobs:
       pull-requests: write
       actions: write # start the next run
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }} # one version of the harness and its config for all three jobs
           fetch-depth: 0
@@ -189,12 +189,12 @@ jobs:
 
       - uses: ./.github/actions/nightbot
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: plan
           path: ${{ runner.temp }}/plan
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: work

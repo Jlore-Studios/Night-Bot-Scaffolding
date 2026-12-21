@@ -61,7 +61,7 @@ jobs:
       pull-requests: write
       actions: write # start and cancel runs of nightbot-run.yml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
