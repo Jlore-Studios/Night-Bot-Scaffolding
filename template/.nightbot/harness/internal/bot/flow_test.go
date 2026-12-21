@@ -25,6 +25,7 @@ import (
 const fakeCLI = `#!/bin/bash
 prompt=$(cat)
 echo "$prompt" | grep -m1 '^# ' >> "$FAKE_DIR/calls"
+echo "$prompt" | grep -m1 '^This call has ' >> "$FAKE_DIR/budgets"
 if [ "$(cat "$FAKE_DIR/mode" 2>/dev/null)" = ratelimit ]; then
   echo "Error: usage limit reached, try again in 30 minutes" >&2
   exit 1
@@ -244,6 +245,12 @@ func TestFlow_BuildReviewApproveAndAutoMerge(t *testing.T) {
 	}
 	if want := []string{"# Build issue #1", "# Adversarial review of #1"}; !slices.Equal(e.calls(), want) {
 		t.Errorf("calls: %q", e.calls())
+	}
+	// Each call is told its budget; the fake CLI passes no {max_turns}, so no turn count.
+	budgets, _ := os.ReadFile(filepath.Join(e.fakeDir, "budgets"))
+	if lines := strings.Split(strings.TrimSpace(string(budgets)), "\n"); len(lines) != 2 ||
+		!strings.HasPrefix(lines[0], "This call has up to ") || strings.Contains(string(budgets), "turns") {
+		t.Errorf("budgets: %q", budgets)
 	}
 }
 

@@ -157,9 +157,11 @@ func (w *Worker) call(kind string, write bool, prompt string) (*model.Outcome, b
 		return nil, false
 	}
 	timeout := time.Duration(w.Cfg.CallTimeoutMinutes) * time.Minute
+	bound := false
 	if left-5*time.Minute < timeout {
-		timeout = left - 5*time.Minute
+		timeout, bound = left-5*time.Minute, true
 	}
+	prompt += w.budgetAsk(timeout, w.Cfg.MaxTurns[kind], bound)
 	head := w.Repo.MustGit("rev-parse", "HEAD")
 	fmt.Fprintf(w.Log, "nightbot: %s call on %s (%s), up to %s\n", kind, w.Plan.Model, w.Plan.Provider, timeout)
 	o := w.Runner.Run(model.Call{Kind: kind, Write: write, Model: w.Plan.Model, Effort: w.Plan.Effort,
@@ -179,6 +181,39 @@ func (w *Worker) call(kind string, write bool, prompt string) (*model.Outcome, b
 		fmt.Fprintf(w.Log, "nightbot: the %s call failed: %s\n%s\n", kind, o.Err, prompts.Tail(o.Output, 4000))
 	}
 	return o, true
+}
+
+// BudgetAsk tells a call what it may spend: a model that does not know its budget holds back, or
+// rushes for a stop it cannot see. minutes is the call's limit (call_timeout_minutes, or less when
+// the job's time budget ends first: bound); turns is its max_turns, 0 when its CLI counts none.
+func BudgetAsk(minutes, turns int, bound bool) string {
+	limit := fmt.Sprintf("up to %d minutes", minutes)
+	if turns > 0 {
+		limit += fmt.Sprintf(" and %d turns", turns)
+	}
+	why := "its own limit"
+	if bound {
+		why = "what is left of this job's time budget"
+	}
+	return "\n\n## Your budget\n\nThis call has " + limit + " (" + why + "). Spend what the task needs " +
+		"within it:\nreading, building and running the checks that prove the change are what it is " +
+		"for, and a\nchange finished well inside it is worth more than one cut short to stop early. " +
+		"A usage limit or\na cancelled job can still end the call sooner.\n"
+}
+
+// budgetAsk is BudgetAsk for a call on this worker's CLI: only a CLI whose command line passes
+// {max_turns} stops at a turn count, so only its calls are told one.
+func (w *Worker) budgetAsk(timeout time.Duration, turns int, bound bool) string {
+	capped := false
+	if w.Runner != nil {
+		for _, arg := range w.Runner.CLI.Argv {
+			capped = capped || strings.Contains(arg, "{max_turns}")
+		}
+	}
+	if !capped {
+		turns = 0
+	}
+	return BudgetAsk(max(1, int(timeout.Minutes())), turns, bound)
 }
 
 func round(x float64) float64 { return float64(int(x*10+0.5)) / 10 }
