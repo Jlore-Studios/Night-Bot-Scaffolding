@@ -14,8 +14,9 @@ import (
 	"nightbot/internal/state"
 )
 
-// Sweep is the schedule's tick: it releases claims whose run ended without delivering, starts
-// runs for free lanes, and redraws the status issue.
+// Sweep is the schedule's tick: it releases claims whose run ended without delivering, repairs
+// what no event reported (closed and conflicting pull requests, red CI, a stuck merge queue),
+// starts runs for free lanes, and redraws the status issue.
 func (b *Bot) Sweep() error {
 	st, _, err := b.Store.Load()
 	if err != nil {
@@ -75,6 +76,9 @@ func (b *Bot) Sweep() error {
 	}
 	b.mergeConflicted(st)
 	b.replayRedCI(st)
+	for _, note := range b.LookAtQueue() {
+		b.logf("sweep: merge queue: %s", note)
+	}
 	if _, err := b.Store.Update("prune", func(s *state.State) error { s.Prune(b.now()); return nil }); err != nil {
 		b.logf("sweep: prune: %v", err)
 	}
@@ -338,7 +342,7 @@ func (b *Bot) Ruleset() map[string]any {
 		"min_entries_to_merge":              1,
 		"max_entries_to_merge":              5,
 		"min_entries_to_merge_wait_minutes": 1,
-		"check_response_timeout_minutes":    60,
+		"check_response_timeout_minutes":    QueueCheckTimeoutMinutes,
 	}}}
 	if len(checks) > 0 {
 		rules = append(rules, map[string]any{"type": "required_status_checks", "parameters": map[string]any{

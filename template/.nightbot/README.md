@@ -108,6 +108,22 @@ together never both land. The bot works with one:
 - **When it fails in the queue**, GitHub takes it out, and the bot queues a revision that merges
   the newest default branch into the pull request first (a real merge commit; the model resolves
   any conflicts), then fixes what CI says, has it reviewed again, and puts it back in the queue.
+  A build fails for a pull request queued ahead of it too, whose changes it holds; GitHub then
+  builds it again without that one, so the bot answers only a pull request the queue took out.
+- **The sweep keeps the queue moving** (every ten minutes), reading its builds in queue order:
+  - a build with a required job failed, when every build ahead of it passed that job (so the
+    failure is its own), leaves the queue at once and the rest of the build is cancelled, instead
+    of holding everything behind it until its slowest job ends. The bot's own pull request gets
+    its fix queued; anyone else's is told in a comment;
+  - a build that ended while the queue still holds it (a required check that never reported)
+    would hold the queue until the check times out (60 minutes): it goes out, as a red build's
+    does when one of its own required jobs failed, otherwise out and straight back in;
+  - an entry whose build GitHub never started (no CI run five minutes after the queue made its
+    branch) goes out and back in the same way.
+
+  A pull request goes back in once for each commit of the default branch; if it sticks again,
+  it stays out and a person is asked to look. With `merge_queue` off the sweep leaves the queue
+  alone.
 - **A pull request that conflicts with the default branch** gets the same merge: the sweep looks
   every ten minutes. The bot never merges the default branch in otherwise: the queue tests every
   pull request on the newest one anyway, and each merge would start its CI again.
@@ -131,7 +147,8 @@ A run that is going finishes its current step; `stop` cancels it outright.
    `GITHUB_TOKEN` start no CI, so auto-merge would never fire. Give the bot one of:
    - a **GitHub App** (recommended): set the repository variable `NIGHTBOT_APP_ID` and the secret
      `NIGHTBOT_APP_PRIVATE_KEY`. Permissions: Contents, Issues and Pull requests read and write;
-     Actions read. `bot_login` is then `<app-slug>[bot]`.
+     Actions read; with a merge queue, Merge queues read and write too (the sweep takes stuck
+     pull requests out of the queue). `bot_login` is then `<app-slug>[bot]`.
    - or a **bot account** with write access and a classic token with the `repo` scope as the
      secret `NIGHTBOT_GITHUB_TOKEN`. `bot_login` is the account's login.
 2. **The model logins**, one repository secret per provider in `providers.json` (`secret`), or a
@@ -147,11 +164,12 @@ A run that is going finishes its current step; `stop` cancels it outright.
    GITHUB_TOKEN=$(gh auth token) go run ./cmd/nightbot doctor
    ```
 
-   On a **public** repository, an admin also allows `pull_request_target` for
-   `.github/workflows/nightbot-events.yml` alone, in the repository's (or its organization's)
-   Actions event policies: from 2026-12-02 GitHub blocks it in public repositories unless a policy
-   allows it, and without it the bot never hears its pull requests close or a label put on one.
-   The workflow checks out the default branch and runs none of the pull request's code.
+   `nightbot-events.yml` hears a pull request's labels and closing through `pull_request`, which
+   needs no Actions event policy (GitHub blocks `pull_request_target` in public repositories by
+   default). It answers only this repository's own branches, every bot pull request among them,
+   and checks out the default branch, never the pull request's code; a fork's pull request, and
+   anything GitHub does not deliver while a pull request has a merge conflict, waits for the
+   ten-minute sweep, which also notices a bot pull request that closed unheard.
 5. **Try it**: open an issue, comment `/nightbot build --force`, and watch the `nightbot-run`
    workflow. Its manual run takes `dry_run`, which records every GitHub write instead of sending it.
 
@@ -161,7 +179,7 @@ A run that is going finishes its current step; `stop` cancels it outright.
 |---|---|
 | a command got no 👀 | the `nightbot-events` run for that comment: are you on `trust.txt`? did the workflow's `if` filter skip it? |
 | an item never starts | `/nightbot status`: the queue says what each item waits on (a provider's hours, caps, a missing secret, no free lane) |
-| a pull request's close or label got no answer | its `nightbot-events` run: one that failed at once, blocked by policy, means a public repository whose Actions event policies do not allow `pull_request_target` for `nightbot-events.yml` (Setting it up, step 4) |
+| a pull request's close or label got no answer | a fork's pull request, or one with a merge conflict, starts no `nightbot-events` run: the next sweep (within ten minutes) notices the close and starts the work |
 | a run failed | the `nightbot-run` run linked from the bot's comment; its `work` artifact holds `result.json` and the change's bundle |
 | a pull request sits in the merge queue and never merges | your CI must run on `merge_group`; `nightbot doctor` says whether it does |
 | a provider is "parked" | its subscription refused for usage limits; it starts again at the reset time it gave (or after `park_minutes`) |

@@ -1,8 +1,9 @@
 # The night bot's ears (.nightbot/README.md): comment commands, labels, assignment, reviews and
 # CI results on its pull requests and on their entries in a merge queue. No model runs here: work is queued, and a run of
 # nightbot-run.yml is started when a provider has a lane free. Every ten minutes a sweep releases
-# runs that died without delivering, starts runs for free lanes (GitHub drops some scheduled runs)
-# and rewrites the "Night bot status" issue.
+# runs that died without delivering, repairs what no event reported (a closed or conflicting pull
+# request, red CI, with merge_queue a stuck merge queue), starts runs for free lanes (GitHub drops
+# some scheduled runs) and rewrites the "Night bot status" issue.
 name: nightbot-events
 
 on:
@@ -17,12 +18,13 @@ on:
     types: [submitted]
   issues:
     types: [labeled, assigned]
-  # _target: this repository's workflow and secrets, never code from the pull request; the job
-  # checks out the default branch and reads only the event's payload. `pull_request` would not do:
-  # it runs nothing while a pull request has a merge conflict and delivers `closed` unreliably.
-  # From 2026-12-02 GitHub blocks `_target` in public repositories unless an Actions event policy
-  # allows it: allow it for this file alone (.nightbot/README.md, Setting it up).
-  pull_request_target:
+  # `pull_request`, not `_target`, which GitHub blocks in public repositories from 2026-12-02
+  # unless an Actions event policy allows it. This repository's own branches, every bot pull
+  # request among them, deliver it with the secrets; a fork's pull request is skipped below (its run
+  # has a read-only token and no secrets), and so is anything GitHub does not deliver while a pull
+  # request has a merge conflict: the sweep repairs a missed close. The job still checks out the
+  # default branch and reads only the event's payload, never code from the pull request.
+  pull_request:
     types: [labeled, closed]
   workflow_run:
     workflows: [CI] # your CI workflow's name: config.json "ci_workflow"
@@ -42,13 +44,16 @@ jobs:
       || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success'
           && (startsWith(github.event.workflow_run.head_branch, 'nightbot/')
               || startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/')))
-      || (github.event_name == 'pull_request_target' && github.event.action == 'closed'
+      || (github.event_name == 'pull_request' && github.event.action == 'closed'
+          && github.event.pull_request.head.repo.full_name == github.repository
           && startsWith(github.event.pull_request.head.ref, 'nightbot/'))
       || (!endsWith(github.actor, '[bot]') && (
           ((github.event_name == 'issue_comment' || github.event_name == 'pull_request_review_comment')
             && (contains(github.event.comment.body, '/nightbot') || contains(github.event.comment.body, '@')))
           || github.event_name == 'pull_request_review'
-          || github.event_name == 'issues' || github.event_name == 'pull_request_target'))
+          || github.event_name == 'issues'
+          || (github.event_name == 'pull_request'
+              && github.event.pull_request.head.repo.full_name == github.repository)))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -57,7 +62,7 @@ jobs:
       pull-requests: write
       actions: write # start and cancel runs of nightbot-run.yml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false

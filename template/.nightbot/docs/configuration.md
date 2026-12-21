@@ -85,6 +85,7 @@ A provider is one subscription: one login of one CLI, with the models it may run
 | `lanes` | runs it may hold at once |
 | `schedule` | `{"mode": "always"}`, or `{"mode": "window", "start": "HH:MM", "end": "HH:MM"}` in `timezone` (a window may cross midnight). `--force` ignores it |
 | `limits` | `five_hour_minutes` and `seven_day_minutes`: caps on the model minutes the harness counts itself over rolling windows (a run in progress counts from its start). Empty: no cap; a refusal still parks it |
+| `self_approval` | `false`: a review by this provider of a build it made itself approves nothing, and the pull request waits for an audit by another provider, which this one never takes. Unset (`true`): its own review can approve. Turn it off for a model whose approvals of its own work you trust less; `nightbot validate` wants another enabled provider with a medium or strong model |
 | `note` | for people |
 
 ## `trust.txt`

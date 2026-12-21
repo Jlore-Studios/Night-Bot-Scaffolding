@@ -25,6 +25,7 @@ import (
 const fakeCLI = `#!/bin/bash
 prompt=$(cat)
 echo "$prompt" | grep -m1 '^# ' >> "$FAKE_DIR/calls"
+echo "$prompt" | grep -m1 '^This call has ' >> "$FAKE_DIR/budgets"
 if [ "$(cat "$FAKE_DIR/mode" 2>/dev/null)" = ratelimit ]; then
   echo "Error: usage limit reached, try again in 30 minutes" >&2
   exit 1
@@ -90,6 +91,12 @@ func copyDir(t *testing.T, from, to string) {
 
 func newEnv(t *testing.T, edit func(cfg map[string]any)) *env {
 	t.Helper()
+	return newEnvWith(t, edit, nil)
+}
+
+// newEnvWith is newEnv with editProviders changing providers.json too.
+func newEnvWith(t *testing.T, edit func(cfg map[string]any), editProviders func(providers map[string]any)) *env {
+	t.Helper()
 	dir := t.TempDir()
 	e := &env{t: t, gh: github.NewFake(), origin: filepath.Join(dir, "origin.git"), fakeDir: filepath.Join(dir, "fake")}
 	os.MkdirAll(e.fakeDir, 0o755)
@@ -117,6 +124,9 @@ func newEnv(t *testing.T, edit func(cfg map[string]any)) *env {
 		"main": map[string]any{"enabled": true, "cli": "fake", "login": "secret", "secret": "FAKE_TOKEN", "lanes": 2,
 			"models": []map[string]string{{"model": "big", "tier": "strong"}, {"model": "mid", "tier": "medium"}, {"model": "tiny", "tier": "weak"}}},
 	}}
+	if editProviders != nil {
+		editProviders(providers)
+	}
 	for name, v := range map[string]any{"config.json": cfg, "providers.json": providers} {
 		data, _ := json.MarshalIndent(v, "", "  ")
 		os.WriteFile(filepath.Join(seed, config.Dir, name), data, 0o644)
@@ -244,6 +254,42 @@ func TestFlow_BuildReviewApproveAndAutoMerge(t *testing.T) {
 	}
 	if want := []string{"# Build issue #1", "# Adversarial review of #1"}; !slices.Equal(e.calls(), want) {
 		t.Errorf("calls: %q", e.calls())
+	}
+	// Each call is told its budget; the fake CLI passes no {max_turns}, so no turn count.
+	budgets, _ := os.ReadFile(filepath.Join(e.fakeDir, "budgets"))
+	if lines := strings.Split(strings.TrimSpace(string(budgets)), "\n"); len(lines) != 2 ||
+		!strings.HasPrefix(lines[0], "This call has up to ") || strings.Contains(string(budgets), "turns") {
+		t.Errorf("budgets: %q", budgets)
+	}
+}
+
+func TestFlow_ABuildWithoutSelfApprovalWaitsForAnotherProvidersAudit(t *testing.T) {
+	e := newEnvWith(t, nil, func(providers map[string]any) {
+		all := providers["providers"].(map[string]any)
+		all["main"].(map[string]any)["self_approval"] = false
+		all["other"] = map[string]any{"enabled": true, "cli": "fake", "login": "secret", "secret": "FAKE_TOKEN", "lanes": 1,
+			"models": []map[string]string{{"model": "rival", "tier": "medium"}}}
+		providers["priority"] = []string{"main", "other"}
+	})
+	e.gh.AddIssue("Add hello", "Please.", "boss", "bot:build", "difficulty:medium")
+
+	p, r := e.run(PlanOptions{})
+	if p.Provider != "main" || r.Outcome != job.Approved {
+		t.Fatalf("build: %s on %s, %+v", p.Action, p.Provider, r)
+	}
+	pr, _ := e.gh.FindPR(p.Branch)
+	if !pr.Draft || !slices.Contains(e.gh.LabelsOf(pr.Number), "bot:review") || len(e.gh.AutoMerge) != 0 {
+		t.Fatalf("its own approval should count for nothing: %+v %v %v", pr, e.gh.LabelsOf(pr.Number), e.gh.AutoMerge)
+	}
+	if st := e.state(); st.Peek(pr.Number).Audits != 0 {
+		t.Errorf("the audit self_approval asks for is no failed audit: %+v", st.Peek(pr.Number))
+	}
+	audit, r := e.run(PlanOptions{})
+	if audit.Action != "review" || audit.Provider != "other" || !r.Approved {
+		t.Fatalf("audit: %s on %s, %+v", audit.Action, audit.Provider, r)
+	}
+	if pushed := git(t, e.origin, "rev-parse", p.Branch); e.gh.AutoMerge[pr.Number] != "squash@"+pushed {
+		t.Fatalf("another provider's approval should turn auto-merge on: %v", e.gh.AutoMerge)
 	}
 }
 
@@ -687,10 +733,19 @@ func TestFlow_AMergeQueueFailureMergesMainAndShipsThroughTheQueue(t *testing.T) 
 	git(t, other, "push", "-q", "origin", "main")
 	mainHead := git(t, other, "rev-parse", "HEAD")
 
+	// The queue's branch names the commit its build stands on (main's), not the pull request's head.
 	ev := &Event{}
 	json.Unmarshal([]byte(fmt.Sprintf(`{"workflow_run": {"id": 88, "name": "CI", "conclusion": "failure",
 		"head_branch": "gh-readonly-queue/main/pr-%d-%s", "head_sha": "abc", "html_url": "https://ci/88",
-		"head_repository": {"full_name": "o/r"}}}`, pr.Number, pr.Head.SHA)), ev)
+		"head_repository": {"full_name": "o/r"}}}`, pr.Number, mainHead)), ev)
+	// Still queued, the failure was a pull request's ahead of it: the queue builds it again without that.
+	if err := e.bot.Handle("workflow_run", ev); err != nil {
+		t.Fatal(err)
+	}
+	if mem := e.state().Peek(pr.Number); mem.CIRun != 0 || slices.Contains(e.gh.LabelsOf(pr.Number), "bot:revise") {
+		t.Fatalf("a failure while still queued is not its own: %+v", mem)
+	}
+	e.gh.Dequeue(pr) // the queue took it out: the failure is its own
 	if err := e.bot.Handle("workflow_run", ev); err != nil {
 		t.Fatal(err)
 	}

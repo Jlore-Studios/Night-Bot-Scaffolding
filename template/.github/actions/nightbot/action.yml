@@ -11,18 +11,18 @@ runs:
   steps:
     - id: cache
       if: inputs.save == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/nightbot-bin
         key: nightbot-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nightbot/harness/**') }}
     - id: restore
       if: inputs.save != 'true'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/nightbot-bin
         key: nightbot-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nightbot/harness/**') }}
     - if: steps.cache.outputs.cache-hit != 'true' && steps.restore.outputs.cache-hit != 'true'
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v7
       with:
         go-version-file: .nightbot/harness/go.mod
         cache: false

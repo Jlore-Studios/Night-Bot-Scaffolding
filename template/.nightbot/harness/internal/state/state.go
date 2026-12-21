@@ -64,6 +64,9 @@ type Item struct {
 	Audits       int      `json:"audits,omitempty"`
 	LastProvider string   `json:"last_provider,omitempty"`
 	Builders     []string `json:"builders,omitempty"`
+	// Requeued is the default branch's commit at which the merge-queue look last put this pull
+	// request back in the queue, by the head it put back: once a commit, then a person looks.
+	Requeued map[string]string `json:"requeued,omitempty"`
 }
 
 // Query is a question someone asked the bot, waiting for a weak-tier answer.

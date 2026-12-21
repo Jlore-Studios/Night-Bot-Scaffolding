@@ -60,6 +60,24 @@ func TestValidate_ReportsEveryProblem(t *testing.T) {
 	}
 }
 
+func TestValidate_SelfApprovalFalseNeedsAnotherAuditor(t *testing.T) {
+	no := false
+	cfg := &Config{BotLogin: "bot", ForbiddenPaths: []string{".nightbot/", ".github/"},
+		Providers: &Providers{MaxParallel: 1, Providers: map[string]*Provider{
+			"a": {Enabled: true, CLI: "claude", Models: []Seat{{Model: "x", Tier: "strong"}}, SelfApproval: &no},
+			"b": {Enabled: true, CLI: "gemini", Models: []Seat{{Model: "y", Tier: "weak"}}},
+		}}}
+	cfg.applyDefaults()
+	want := "providers.a.self_approval false: no other enabled provider"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("a weak provider cannot audit: %v", err)
+	}
+	cfg.Providers.Providers["b"].Models[0].Tier = "medium"
+	if err := cfg.Validate(); err != nil && strings.Contains(err.Error(), want) {
+		t.Fatalf("a medium provider can audit: %v", err)
+	}
+}
+
 func TestMatchAny(t *testing.T) {
 	cases := []struct {
 		pattern, path string
@@ -134,5 +152,29 @@ func TestCIRunsInMergeQueue(t *testing.T) {
 	cfg.CIWorkflow = "Build"
 	if cfg.CIRunsInMergeQueue() {
 		t.Error("no workflow is named Build")
+	}
+}
+
+func TestCheckWorkflows_PullRequestEventsComeFromThisRepositorysBranches(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".github", "workflows")
+	os.MkdirAll(dir, 0o755)
+	run := "name: nightbot-run\n"
+	os.WriteFile(filepath.Join(dir, "nightbot-run.yml"), []byte(run), 0o644)
+	write := func(text string) {
+		os.WriteFile(filepath.Join(dir, "nightbot-events.yml"), []byte(text), 0o644)
+	}
+	cfg := &Config{Root: root, Providers: &Providers{}}
+	write("on:\n  pull_request:\njobs:\n  event:\n    if: >-\n      (github.event_name == 'pull_request'\n        && " + forkGuard + ")\n")
+	if err := cfg.CheckWorkflows(); err != nil {
+		t.Errorf("a guarded clause: %v", err)
+	}
+	write("on:\n  pull_request:\njobs:\n  event:\n    if: github.event_name == 'pull_request' && github.event.action == 'closed'\n")
+	if err := cfg.CheckWorkflows(); err == nil || !strings.Contains(err.Error(), "nightbot-events.yml:5") {
+		t.Errorf("an unguarded clause: %v", err)
+	}
+	write("on:\n  pull_request_target:\n")
+	if err := cfg.CheckWorkflows(); err == nil || !strings.Contains(err.Error(), "pull_request_target") {
+		t.Errorf("pull_request_target: %v", err)
 	}
 }

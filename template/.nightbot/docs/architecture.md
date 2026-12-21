@@ -93,7 +93,8 @@ run never holds an item for good. Editing the file by hand is safe while no run 
 | the issue assigned to the bot | `bot:build` |
 | a trusted person requests changes on the bot's pull request | a revision with the review's text |
 | `ci_workflow` fails on the bot's pull request's head | a revision with the failed jobs' logs, up to `max_ci_fixes` |
-| `ci_workflow` fails on its entry in the merge queue (`gh-readonly-queue/…`) | a revision that merges the newest default branch in first, then fixes what failed |
+| `ci_workflow` fails on its entry in the merge queue (`gh-readonly-queue/…`) and the queue took it out | a revision that merges the newest default branch in first, then fixes what failed; one still queued is being built again without a pull request ahead of it that failed, and waits |
+| (the sweep, with `merge_queue`) a queue build has a required job red that every build ahead of it passed, ended while the queue still holds it, or never started | out of the queue at once and the rest of the build cancelled, with the bot's own pull request's fix queued; or out and back in at the back, once for each commit of the default branch ([merge queue](../README.md#the-merge-queue)) |
 | (the sweep) the bot's pull request conflicts with the default branch | a revision that merges the default branch in, the model resolving the conflicts |
 | (the sweep) the newest `ci_workflow` run on the bot's pull request's head ended red, and no fix is queued | the same revision a CI failure gets, once per run: the event may never have reached the bot, or a fix changed nothing, and either would leave the pull request waiting on its checks for ever, with auto-merge on |
 | the bot's pull request closes | the item's memory cleared; merged ones go in the history |

@@ -39,6 +39,7 @@ type Item struct {
 	Created    time.Time
 	Query      *state.Query
 	Avoid      string // a provider to pass over when another can take it (a review's builder)
+	Exclude    string // a provider that may not take it (a builder whose self_approval is false)
 }
 
 // Key is the item's claim key in the state.
@@ -99,6 +100,9 @@ func Queue(cfg *config.Config, st *state.State, issues []*github.Issue) []*Item 
 			item.Action = Review
 			if mem != nil {
 				item.Avoid = mem.LastProvider
+				if prov := cfg.Providers.Providers[mem.LastProvider]; prov != nil && !prov.ApprovesOwn() {
+					item.Exclude = mem.LastProvider
+				}
 			}
 		default:
 			continue
@@ -259,7 +263,7 @@ func Assign(cfg *config.Config, st *state.State, queue []*Item, avail []*Availab
 		}
 		for _, a := range avail { // already in priority order, so the first of equals wins
 			seat := a.Provider.SeatFor(item.Tier())
-			if seat == nil || free[a.Provider.ID] <= 0 {
+			if seat == nil || free[a.Provider.ID] <= 0 || a.Provider.ID == item.Exclude {
 				continue
 			}
 			if better(a, seat) {
@@ -282,6 +286,10 @@ func waits(item *Item, avail []*Availability, free map[string]int) string {
 	var reasons []string
 	for _, a := range avail {
 		if a.Provider.SeatFor(item.Tier()) == nil {
+			continue
+		}
+		if a.Provider.ID == item.Exclude {
+			reasons = append(reasons, a.Provider.ID+": built it, and its self_approval is false")
 			continue
 		}
 		reason := a.Reason
