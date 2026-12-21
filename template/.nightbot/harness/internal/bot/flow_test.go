@@ -91,6 +91,12 @@ func copyDir(t *testing.T, from, to string) {
 
 func newEnv(t *testing.T, edit func(cfg map[string]any)) *env {
 	t.Helper()
+	return newEnvWith(t, edit, nil)
+}
+
+// newEnvWith is newEnv with editProviders changing providers.json too.
+func newEnvWith(t *testing.T, edit func(cfg map[string]any), editProviders func(providers map[string]any)) *env {
+	t.Helper()
 	dir := t.TempDir()
 	e := &env{t: t, gh: github.NewFake(), origin: filepath.Join(dir, "origin.git"), fakeDir: filepath.Join(dir, "fake")}
 	os.MkdirAll(e.fakeDir, 0o755)
@@ -118,6 +124,9 @@ func newEnv(t *testing.T, edit func(cfg map[string]any)) *env {
 		"main": map[string]any{"enabled": true, "cli": "fake", "login": "secret", "secret": "FAKE_TOKEN", "lanes": 2,
 			"models": []map[string]string{{"model": "big", "tier": "strong"}, {"model": "mid", "tier": "medium"}, {"model": "tiny", "tier": "weak"}}},
 	}}
+	if editProviders != nil {
+		editProviders(providers)
+	}
 	for name, v := range map[string]any{"config.json": cfg, "providers.json": providers} {
 		data, _ := json.MarshalIndent(v, "", "  ")
 		os.WriteFile(filepath.Join(seed, config.Dir, name), data, 0o644)
@@ -251,6 +260,36 @@ func TestFlow_BuildReviewApproveAndAutoMerge(t *testing.T) {
 	if lines := strings.Split(strings.TrimSpace(string(budgets)), "\n"); len(lines) != 2 ||
 		!strings.HasPrefix(lines[0], "This call has up to ") || strings.Contains(string(budgets), "turns") {
 		t.Errorf("budgets: %q", budgets)
+	}
+}
+
+func TestFlow_ABuildWithoutSelfApprovalWaitsForAnotherProvidersAudit(t *testing.T) {
+	e := newEnvWith(t, nil, func(providers map[string]any) {
+		all := providers["providers"].(map[string]any)
+		all["main"].(map[string]any)["self_approval"] = false
+		all["other"] = map[string]any{"enabled": true, "cli": "fake", "login": "secret", "secret": "FAKE_TOKEN", "lanes": 1,
+			"models": []map[string]string{{"model": "rival", "tier": "medium"}}}
+		providers["priority"] = []string{"main", "other"}
+	})
+	e.gh.AddIssue("Add hello", "Please.", "boss", "bot:build", "difficulty:medium")
+
+	p, r := e.run(PlanOptions{})
+	if p.Provider != "main" || r.Outcome != job.Approved {
+		t.Fatalf("build: %s on %s, %+v", p.Action, p.Provider, r)
+	}
+	pr, _ := e.gh.FindPR(p.Branch)
+	if !pr.Draft || !slices.Contains(e.gh.LabelsOf(pr.Number), "bot:review") || len(e.gh.AutoMerge) != 0 {
+		t.Fatalf("its own approval should count for nothing: %+v %v %v", pr, e.gh.LabelsOf(pr.Number), e.gh.AutoMerge)
+	}
+	if st := e.state(); st.Peek(pr.Number).Audits != 0 {
+		t.Errorf("the audit self_approval asks for is no failed audit: %+v", st.Peek(pr.Number))
+	}
+	audit, r := e.run(PlanOptions{})
+	if audit.Action != "review" || audit.Provider != "other" || !r.Approved {
+		t.Fatalf("audit: %s on %s, %+v", audit.Action, audit.Provider, r)
+	}
+	if pushed := git(t, e.origin, "rev-parse", p.Branch); e.gh.AutoMerge[pr.Number] != "squash@"+pushed {
+		t.Fatalf("another provider's approval should turn auto-merge on: %v", e.gh.AutoMerge)
 	}
 }
 

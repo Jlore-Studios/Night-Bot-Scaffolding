@@ -135,6 +135,9 @@ func (c *Config) Validate() error {
 		default:
 			add("%s.login %q: secret or machine", where, prov.Login)
 		}
+		if prov.Enabled && !prov.ApprovesOwn() && !c.auditorBesides(id) {
+			add("%s.self_approval false: no other enabled provider has a medium or strong model to audit its builds", where)
+		}
 		if !GitHubHosted(prov.RunsOn) {
 			if other, taken := runners[prov.RunsOn]; taken {
 				add("%s.runs_on %q: also %s's; on a machine each provider has its own runner label (its own Linux user)", where, prov.RunsOn, other)
@@ -178,6 +181,16 @@ func mentions(cli CLI, placeholder string) bool {
 			if strings.Contains(a, placeholder) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// auditorBesides says whether an enabled provider other than id could audit a build.
+func (c *Config) auditorBesides(id string) bool {
+	for other, prov := range c.Providers.Providers {
+		if other != id && prov.Enabled && TierRank(prov.Strongest()) >= TierRank("medium") {
+			return true
 		}
 	}
 	return false

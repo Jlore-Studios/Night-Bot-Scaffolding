@@ -60,6 +60,24 @@ func TestValidate_ReportsEveryProblem(t *testing.T) {
 	}
 }
 
+func TestValidate_SelfApprovalFalseNeedsAnotherAuditor(t *testing.T) {
+	no := false
+	cfg := &Config{BotLogin: "bot", ForbiddenPaths: []string{".nightbot/", ".github/"},
+		Providers: &Providers{MaxParallel: 1, Providers: map[string]*Provider{
+			"a": {Enabled: true, CLI: "claude", Models: []Seat{{Model: "x", Tier: "strong"}}, SelfApproval: &no},
+			"b": {Enabled: true, CLI: "gemini", Models: []Seat{{Model: "y", Tier: "weak"}}},
+		}}}
+	cfg.applyDefaults()
+	want := "providers.a.self_approval false: no other enabled provider"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("a weak provider cannot audit: %v", err)
+	}
+	cfg.Providers.Providers["b"].Models[0].Tier = "medium"
+	if err := cfg.Validate(); err != nil && strings.Contains(err.Error(), want) {
+		t.Fatalf("a medium provider can audit: %v", err)
+	}
+}
+
 func TestMatchAny(t *testing.T) {
 	cases := []struct {
 		pattern, path string

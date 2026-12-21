@@ -367,6 +367,14 @@ func (b *Bot) ship(pr int, p *job.Plan, r *job.Result, head string, changed []st
 			b.operator(), b.Cfg.MaxAudits, reviewText(r)))
 		return nil
 	}
+	if builder := b.builderOf(pr, p); builder == p.Provider {
+		if prov := b.Cfg.Providers.Providers[builder]; prov != nil && !prov.ApprovesOwn() {
+			b.GH.AddLabels(pr, b.Cfg.Label("review"))
+			b.say(pr, fmt.Sprintf("%s's review approved %.12s, but a build of %s's needs another provider's approval "+
+				"(`self_approval` is false), so an audit on another provider is queued.\n\n%s", builder, head, builder, reviewText(r)))
+			return nil
+		}
+	}
 	if err := b.GH.MarkReady(current); err != nil {
 		b.logf("ready #%d: %v", pr, err)
 	}
@@ -417,6 +425,22 @@ func (b *Bot) ship(pr int, p *job.Plan, r *job.Result, head string, changed []st
 		b.say(pr, fmt.Sprintf("%s Auto-merge is on for %.12s: %s.", approval, head, how))
 	}
 	return nil
+}
+
+// builderOf is the provider that built the pull request's head: the plan's own for a build or a
+// revision, the one the state recorded for an audit.
+func (b *Bot) builderOf(pr int, p *job.Plan) string {
+	if p.Action != sched.Review {
+		return p.Provider
+	}
+	st, _, err := b.Store.Load()
+	if err != nil {
+		return ""
+	}
+	if mem := st.Peek(pr); mem != nil {
+		return mem.LastProvider
+	}
+	return ""
 }
 
 // waitForHead gives GitHub a few seconds to show a push on the pull request, which it does

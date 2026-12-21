@@ -117,7 +117,13 @@ type Provider struct {
 	Schedule Schedule `json:"schedule"`
 	Limits   Limits   `json:"limits"`
 	Note     string   `json:"note"`
+	// SelfApproval false: the provider's review of its own build approves nothing; the build
+	// waits for an audit by another provider. Unset means true.
+	SelfApproval *bool `json:"self_approval,omitempty"`
 }
+
+// ApprovesOwn says whether the provider's approval of a build it made itself counts.
+func (p *Provider) ApprovesOwn() bool { return p.SelfApproval == nil || *p.SelfApproval }
 
 // Seat is one model a provider runs, with its tier.
 type Seat struct {

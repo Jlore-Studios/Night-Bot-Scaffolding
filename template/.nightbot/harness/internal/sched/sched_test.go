@@ -137,6 +137,26 @@ func TestAssign_ReviewAvoidsTheBuilderWhenItCan(t *testing.T) {
 	}
 }
 
+func TestAssign_ABuilderWithoutSelfApprovalNeverAuditsItsOwnBuild(t *testing.T) {
+	cfg := testConfig()
+	no := false
+	cfg.Providers.Providers["big"].SelfApproval = &no
+	st := &state.State{}
+	st.Item(5).LastProvider = "big"
+	st.Item(5).Difficulty = "medium"
+	queue := Queue(cfg, st, []*github.Issue{pr(5, "bot:review")})
+	got := Assign(cfg, st, queue, Available(cfg, st, secrets, now, false))
+	if got[0].Provider != nil || !strings.Contains(got[0].Waits, "big: built it, and its self_approval is false") {
+		t.Fatalf("the audit went to %+v (waits %q)", got[0].Provider, got[0].Waits)
+	}
+	cfg.Providers.Providers["other"] = &config.Provider{ID: "other", Enabled: true, Lanes: 1, Login: "machine",
+		RunsOn: "box", Schedule: config.Schedule{Mode: "always"}, Models: []config.Seat{{Model: "o", Tier: "strong"}}}
+	got = Assign(cfg, st, queue, Available(cfg, st, secrets, now, false))
+	if got[0].Provider == nil || got[0].Provider.ID != "other" {
+		t.Fatalf("with another provider, the audit went to %+v", got[0].Provider)
+	}
+}
+
 func TestAvailable_Reasons(t *testing.T) {
 	cfg := testConfig()
 	cfg.Providers.Providers["big"].Limits.FiveHourMinutes = 60

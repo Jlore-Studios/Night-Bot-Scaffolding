@@ -15,7 +15,9 @@ So the cheap, fast models (Haiku, Gemini Flash, a small local model) answer the 
 (questions and triage), and the expensive ones are kept for work that needs them. One provider
 with three models, like a Claude subscription with Opus, Sonnet and Haiku, does all three kinds
 of work, each on the model it needs. An item's own review always runs on the model that built it,
-in a fresh session; an audit after the rounds run out prefers another provider.
+in a fresh session; an audit after the rounds run out prefers another provider. A provider with
+`"self_approval": false` cannot approve its own builds at all: an approval from its own review
+sends the pull request to an audit on another provider, which it never takes itself.
 
 An unrated item builds as medium. With `"triage": true` a weak model reads it first and labels it
 `difficulty:medium` or `difficulty:hard` (torn, it picks hard); a person's label always wins.
