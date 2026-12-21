@@ -1,8 +1,9 @@
 # The night bot's ears (.nightbot/README.md): comment commands, labels, assignment, reviews and
 # CI results on its pull requests and on their entries in a merge queue. No model runs here: work is queued, and a run of
 # nightbot-run.yml is started when a provider has a lane free. Every ten minutes a sweep releases
-# runs that died without delivering, starts runs for free lanes (GitHub drops some scheduled runs)
-# and rewrites the "Night bot status" issue.
+# runs that died without delivering, repairs what no event reported (a closed or conflicting pull
+# request, red CI, with merge_queue a stuck merge queue), starts runs for free lanes (GitHub drops
+# some scheduled runs) and rewrites the "Night bot status" issue.
 name: nightbot-events
 
 on:

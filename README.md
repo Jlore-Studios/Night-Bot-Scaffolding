@@ -23,7 +23,9 @@ specific to that project taken out.
   ([security](template/.nightbot/docs/security.md)).
 - **Merge queues.** Approved changes join the queue pinned to the reviewed commit; one the queue
   throws out comes back with the newest `main` merged in and the failure fixed, and one that
-  conflicts with `main` gets the merge by itself ([merge queue](template/.nightbot/README.md#the-merge-queue)).
+  conflicts with `main` gets the merge by itself. The sweep keeps the queue moving: a build that
+  failed a required job of its own leaves it at once, and one stuck on a check that never reported,
+  or never started, goes out and back in ([merge queue](template/.nightbot/README.md#the-merge-queue)).
 - **One Go binary, standard library only**, built and cached by the workflows; no service to host.
 
 ## How it works
@@ -62,7 +64,8 @@ computer, and at least one model subscription (a Claude Pro or Max plan is enoug
 2. **Give the bot a GitHub identity.** Pushes and pull requests made with a workflow's own
    `GITHUB_TOKEN` start no CI, so the bot needs its own:
    - **A GitHub App** (recommended): create one with Contents, Issues and Pull requests read and
-     write and Actions read, install it on the repository, and set the repository variable
+     write and Actions read (and Merge queues read and write, with a merge queue), install it on
+     the repository, and set the repository variable
      `NIGHTBOT_APP_ID` and the secret `NIGHTBOT_APP_PRIVATE_KEY`. Then `--bot-login` is
      `<app-slug>[bot]`.
    - **Or a bot account**: a second GitHub account with write access, and a classic token with the

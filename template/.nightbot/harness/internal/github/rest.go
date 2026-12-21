@@ -11,12 +11,13 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// REST is the Client over GitHub's REST API (and GraphQL for the two calls REST lacks).
+// REST is the Client over GitHub's REST API (and GraphQL for what REST lacks: auto-merge, drafts and the merge queue).
 type REST struct {
 	Repo    string
 	Token   string
@@ -337,7 +338,13 @@ func (c *REST) CreateReview(number int, body string) error {
 }
 
 func (c *REST) graphql(query string, variables map[string]any) error {
+	return c.graphqlData(query, variables, nil)
+}
+
+// graphqlData is graphql that decodes the answer's data into data, when data is not nil.
+func (c *REST) graphqlData(query string, variables map[string]any, data any) error {
 	var out struct {
+		Data   json.RawMessage `json:"data"`
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
@@ -347,6 +354,9 @@ func (c *REST) graphql(query string, variables map[string]any) error {
 	}
 	if len(out.Errors) > 0 {
 		return fmt.Errorf("github graphql: %s", out.Errors[0].Message)
+	}
+	if data != nil && len(out.Data) > 0 {
+		return json.Unmarshal(out.Data, data)
 	}
 	return nil
 }
@@ -511,6 +521,109 @@ func (c *REST) FailedJobs(runID int64) ([]*Job, error) {
 		}
 	}
 	return failed, nil
+}
+
+func (c *REST) RunJobs(runID int64) ([]*Job, error) {
+	var out struct {
+		Jobs []*Job `json:"jobs"`
+	}
+	_, err := c.do(http.MethodGet, c.repo("/actions/runs/%d/jobs?filter=latest&per_page=100", runID), nil, &out)
+	return out.Jobs, err
+}
+
+func (c *REST) QueueRuns() ([]*Run, error) {
+	var out struct {
+		Runs []*Run `json:"workflow_runs"`
+	}
+	_, err := c.do(http.MethodGet, c.repo("/actions/runs?event=merge_group&per_page=100"), nil, &out)
+	return out.Runs, err
+}
+
+func (c *REST) QueueRefs(branch string) ([]string, error) {
+	var refs []struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if _, err := c.do(http.MethodGet, c.repo("/git/matching-refs/heads/gh-readonly-queue/%s/", branch), nil, &refs); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, ref := range refs {
+		if ref.Object.SHA != "" {
+			out = append(out, ref.Object.SHA)
+		}
+	}
+	return out, nil
+}
+
+func (c *REST) QueueOrder(branch string) ([]QueueEntry, error) {
+	owner, name, _ := strings.Cut(c.Repo, "/")
+	var data struct {
+		Repository struct {
+			MergeQueue *struct {
+				Entries struct {
+					Nodes []struct {
+						Position    int `json:"position"`
+						PullRequest *struct {
+							Number int `json:"number"`
+						} `json:"pullRequest"`
+						HeadCommit *struct {
+							OID           string    `json:"oid"`
+							CommittedDate time.Time `json:"committedDate"`
+						} `json:"headCommit"`
+					} `json:"nodes"`
+				} `json:"entries"`
+			} `json:"mergeQueue"`
+		} `json:"repository"`
+	}
+	err := c.graphqlData(`query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) { mergeQueue(branch: $branch) { entries(first: 100) { nodes {
+    position pullRequest { number } headCommit { oid committedDate } } } } } }`,
+		map[string]any{"owner": owner, "name": name, "branch": branch}, &data)
+	if err != nil || data.Repository.MergeQueue == nil {
+		return nil, err
+	}
+	nodes := data.Repository.MergeQueue.Entries.Nodes
+	sort.SliceStable(nodes, func(i, j int) bool { return nodes[i].Position < nodes[j].Position })
+	var out []QueueEntry
+	for _, node := range nodes {
+		if node.PullRequest == nil {
+			continue
+		}
+		entry := QueueEntry{Number: node.PullRequest.Number}
+		if node.HeadCommit != nil {
+			entry.Head, entry.Built = node.HeadCommit.OID, node.HeadCommit.CommittedDate
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+func (c *REST) Dequeue(pr *PR) error {
+	return c.graphql(`mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }`,
+		map[string]any{"id": pr.NodeID})
+}
+
+func (c *REST) InMergeQueue(pr *PR) (bool, error) {
+	var data struct {
+		Node struct {
+			IsInMergeQueue bool `json:"isInMergeQueue"`
+		} `json:"node"`
+	}
+	err := c.graphqlData(`query($id: ID!) { node(id: $id) { ... on PullRequest { isInMergeQueue } } }`,
+		map[string]any{"id": pr.NodeID}, &data)
+	return data.Node.IsInMergeQueue, err
+}
+
+func (c *REST) BranchSHA(branch string) (string, error) {
+	var b struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	_, err := c.do(http.MethodGet, c.repo("/branches/%s", url.PathEscape(branch)), nil, &b)
+	return b.Commit.SHA, err
 }
 
 // JobLog is a job's log; GitHub answers with a redirect to storage, which net/http follows

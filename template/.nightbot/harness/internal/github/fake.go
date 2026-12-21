@@ -33,6 +33,10 @@ type Fake struct {
 	Cancelled  []int64
 	Repo       map[string]any
 	Protected  map[string][]string
+	// Queue is the default branch's merge queue, first first; Dequeued records each Dequeue.
+	Queue      []QueueEntry
+	Dequeued   []int
+	BranchSHAs map[string]string
 	nextID     int64
 	nextNumber int
 	// ConflictOnce makes the next PutFile lose its compare-and-set once.
@@ -51,8 +55,8 @@ func NewFake() *Fake {
 		Reviews: map[int][]*Review{}, Runs: map[int64]*Run{}, Jobs: map[int64][]*Job{},
 		Logs: map[int64]string{}, Labels: map[string]bool{}, Reactions: map[int64][]string{},
 		AutoMerge: map[int]string{}, Repo: map[string]any{}, Protected: map[string][]string{},
-		Rulesets: map[string]map[string]any{},
-		Login:    "nightbot", RepoName: "o/r", nextID: 1000, nextNumber: 1}
+		Rulesets: map[string]map[string]any{}, BranchSHAs: map[string]string{},
+		Login: "nightbot", RepoName: "o/r", nextID: 1000, nextNumber: 1}
 }
 
 // AddIssue files an issue, or a pull request with pr set, and returns its number.
@@ -365,7 +369,19 @@ func (f *Fake) EnableAutoMerge(pr *PR, method, headSHA string) error {
 		return fmt.Errorf("head is %s, not the expected %s", p.Head.SHA, headSHA)
 	}
 	f.AutoMerge[pr.Number] = method + "@" + headSHA
+	if f.MergeQueue && f.queued(pr.Number) < 0 {
+		f.Queue = append(f.Queue, QueueEntry{Number: pr.Number}) // at the back, not built yet
+	}
 	return nil
+}
+
+func (f *Fake) queued(number int) int {
+	for i, e := range f.Queue {
+		if e.Number == number {
+			return i
+		}
+	}
+	return -1
 }
 
 func (f *Fake) DisableAutoMerge(pr *PR) error {
@@ -467,6 +483,68 @@ func (f *Fake) FailedJobs(runID int64) ([]*Job, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.Jobs[runID], nil
+}
+
+func (f *Fake) RunJobs(runID int64) ([]*Job, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Jobs[runID], nil
+}
+
+func (f *Fake) QueueRuns() ([]*Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []*Run
+	for _, run := range f.Runs {
+		if run.Event == "merge_group" {
+			out = append(out, run)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	return out, nil
+}
+
+func (f *Fake) QueueRefs(branch string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, e := range f.Queue {
+		if e.Head != "" {
+			out = append(out, e.Head)
+		}
+	}
+	return out, nil
+}
+
+func (f *Fake) QueueOrder(branch string) ([]QueueEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]QueueEntry(nil), f.Queue...), nil
+}
+
+func (f *Fake) Dequeue(pr *PR) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := f.queued(pr.Number)
+	if i < 0 {
+		return fmt.Errorf("#%d is not in the merge queue", pr.Number)
+	}
+	f.Queue = append(f.Queue[:i], f.Queue[i+1:]...)
+	f.Dequeued = append(f.Dequeued, pr.Number)
+	delete(f.AutoMerge, pr.Number) // leaving the queue turns auto-merge off
+	return nil
+}
+
+func (f *Fake) InMergeQueue(pr *PR) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.queued(pr.Number) >= 0, nil
+}
+
+func (f *Fake) BranchSHA(branch string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.BranchSHAs[branch], nil
 }
 
 func (f *Fake) JobLog(jobID int64) (string, error) {

@@ -108,6 +108,22 @@ together never both land. The bot works with one:
 - **When it fails in the queue**, GitHub takes it out, and the bot queues a revision that merges
   the newest default branch into the pull request first (a real merge commit; the model resolves
   any conflicts), then fixes what CI says, has it reviewed again, and puts it back in the queue.
+  A build fails for a pull request queued ahead of it too, whose changes it holds; GitHub then
+  builds it again without that one, so the bot answers only a pull request the queue took out.
+- **The sweep keeps the queue moving** (every ten minutes), reading its builds in queue order:
+  - a build with a required job failed, when every build ahead of it passed that job (so the
+    failure is its own), leaves the queue at once and the rest of the build is cancelled, instead
+    of holding everything behind it until its slowest job ends. The bot's own pull request gets
+    its fix queued; anyone else's is told in a comment;
+  - a build that ended while the queue still holds it (a required check that never reported)
+    would hold the queue until the check times out (60 minutes): it goes out, as a red build's
+    does when one of its own required jobs failed, otherwise out and straight back in;
+  - an entry whose build GitHub never started (no CI run five minutes after the queue made its
+    branch) goes out and back in the same way.
+
+  A pull request goes back in once for each commit of the default branch; if it sticks again,
+  it stays out and a person is asked to look. With `merge_queue` off the sweep leaves the queue
+  alone.
 - **A pull request that conflicts with the default branch** gets the same merge: the sweep looks
   every ten minutes. The bot never merges the default branch in otherwise: the queue tests every
   pull request on the newest one anyway, and each merge would start its CI again.
@@ -131,7 +147,8 @@ A run that is going finishes its current step; `stop` cancels it outright.
    `GITHUB_TOKEN` start no CI, so auto-merge would never fire. Give the bot one of:
    - a **GitHub App** (recommended): set the repository variable `NIGHTBOT_APP_ID` and the secret
      `NIGHTBOT_APP_PRIVATE_KEY`. Permissions: Contents, Issues and Pull requests read and write;
-     Actions read. `bot_login` is then `<app-slug>[bot]`.
+     Actions read; with a merge queue, Merge queues read and write too (the sweep takes stuck
+     pull requests out of the queue). `bot_login` is then `<app-slug>[bot]`.
    - or a **bot account** with write access and a classic token with the `repo` scope as the
      secret `NIGHTBOT_GITHUB_TOKEN`. `bot_login` is the account's login.
 2. **The model logins**, one repository secret per provider in `providers.json` (`secret`), or a

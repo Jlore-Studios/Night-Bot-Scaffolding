@@ -517,7 +517,8 @@ func (b *Bot) onIssueEvent(ev *Event) error {
 }
 
 // queueBranch is the temporary branch a merge queue tests a pull request on:
-// gh-readonly-queue/<base>/pr-<number>-<head sha>.
+// gh-readonly-queue/<base>/pr-<number>-<sha>, where <sha> is the commit the build stands on (the
+// head of the build ahead of it, or the base branch's own for the first), not the pull request's.
 var queueBranch = regexp.MustCompile(`^gh-readonly-queue/(.+)/pr-(\d+)-([0-9a-f]{7,40})$`)
 
 // onCI queues a CI fix when a required workflow fails on the bot's pull request, or on its entry
@@ -542,9 +543,21 @@ func (b *Bot) onCI(ev *Event) error {
 		if pr, err = b.GH.GetPR(number); err != nil {
 			return err
 		}
-		if !strings.HasPrefix(pr.Head.SHA, queued[3]) {
-			return nil // the queue's run of an older head
+		if pr.State != "open" {
+			return nil
 		}
+		// A build fails for a pull request ahead of this one too, whose changes it holds: the
+		// queue then takes that one out and builds this one again without it. Only a pull request
+		// the queue took out failed for itself.
+		in, err := b.GH.InMergeQueue(pr)
+		if err != nil {
+			return fmt.Errorf("whether #%d is still in the merge queue: %w", number, err)
+		}
+		if in {
+			b.logf("#%d: still in the merge queue, built again without what failed ahead of it", number)
+			return nil
+		}
+		return b.queueCIFix(pr, run, queued[1], "")
 	case strings.HasPrefix(run.HeadBranch, b.Cfg.BranchPrefix):
 		if pr, err = b.GH.FindPR(run.HeadBranch); err != nil || pr == nil {
 			return err
@@ -552,20 +565,30 @@ func (b *Bot) onCI(ev *Event) error {
 		if pr.Head.SHA != "" && run.HeadSHA != "" && pr.Head.SHA != run.HeadSHA {
 			return nil // CI of an older head
 		}
-	default:
-		return nil
+		return b.queueCIFix(pr, run, "", "")
 	}
+	return nil
+}
+
+// queueCIFix queues the CI fix of the bot's pull request for its red run: on the pull request's
+// own head, or (queueBase set) on its merge-queue build on top of that branch. failed, when set,
+// says how the queue build failed instead of the usual note. One fix per run; past max_ci_fixes
+// the pull request goes to a person.
+func (b *Bot) queueCIFix(pr *github.PR, run *github.Run, queueBase, failed string) error {
 	if !hasLabel(pr.Labels, b.Cfg.Label("pr")) || hasLabel(pr.Labels, "human") || b.notOurs(pr) != "" {
 		return nil
 	}
 	note := fmt.Sprintf("CI failed on %.12s: %s. Its failing jobs' logs follow.", run.HeadSHA, run.HTMLURL)
-	if queued != nil {
-		note = fmt.Sprintf("CI failed in the merge queue (%s): the change does not hold on top of the newest %s "+
+	if queueBase != "" {
+		if failed == "" {
+			failed = fmt.Sprintf("CI failed in the merge queue (%s)", run.HTMLURL)
+		}
+		note = fmt.Sprintf("%s: the change does not hold on top of the newest %s "+
 			"and the pull requests queued ahead of it. The harness merged %s in first; fix what fails now. "+
-			"Its failing jobs' logs follow.", run.HTMLURL, queued[1], queued[1])
+			"Its failing jobs' logs follow.", failed, queueBase, queueBase)
 	}
 	fixes := 0
-	_, err = b.Store.Update(fmt.Sprintf("CI failed on #%d", pr.Number), func(s *state.State) error {
+	_, err := b.Store.Update(fmt.Sprintf("CI failed on #%d", pr.Number), func(s *state.State) error {
 		mem := s.Item(pr.Number)
 		if mem.CIRun == run.ID {
 			fixes = -1
@@ -576,7 +599,7 @@ func (b *Bot) onCI(ev *Event) error {
 		if fixes <= b.Cfg.MaxCIFixes {
 			mem.CIRun = run.ID
 			mem.Notes = append(mem.Notes, note)
-			mem.MergeMain = mem.MergeMain || queued != nil
+			mem.MergeMain = mem.MergeMain || queueBase != ""
 		}
 		return nil
 	})
@@ -591,7 +614,7 @@ func (b *Bot) onCI(ev *Event) error {
 	}
 	b.GH.AddLabels(pr.Number, b.Cfg.Label("revise"))
 	where := "CI failed"
-	if queued != nil {
+	if queueBase != "" {
 		where = "CI failed in the merge queue"
 	}
 	b.say(pr.Number, fmt.Sprintf("%s ([run](%s)); queued a fix (%d of %d).", where, run.HTMLURL, fixes, b.Cfg.MaxCIFixes))

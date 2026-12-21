@@ -127,7 +127,9 @@ type Run struct {
 	HTMLURL    string    `json:"html_url"`
 	HeadBranch string    `json:"head_branch"`
 	HeadSHA    string    `json:"head_sha"`
+	Event      string    `json:"event"`
 	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 	HeadRepo   *struct {
 		FullName string `json:"full_name"`
 	} `json:"head_repository"`
@@ -140,6 +142,15 @@ type Job struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	HTMLURL    string `json:"html_url"`
+}
+
+// QueueEntry is a pull request in a merge queue: its number, and the head commit of its build's
+// gh-readonly-queue ref and when the queue made it ("" and zero while it has none: the queue makes
+// one only for the entries it builds, max_entries_to_build at once).
+type QueueEntry struct {
+	Number int
+	Head   string
+	Built  time.Time
 }
 
 // Client is what the harness asks of GitHub. Every method acts on the configured repository.
@@ -189,7 +200,21 @@ type Client interface {
 	GetRun(id int64) (*Run, error)
 	CancelRun(id int64) error
 	FailedJobs(runID int64) ([]*Job, error)
+	// RunJobs lists every job of a run's latest attempt, going or done.
+	RunJobs(runID int64) ([]*Job, error)
 	JobLog(jobID int64) (string, error)
+
+	// The merge queue (GraphQL, as REST has none). QueueRuns lists the newest merge_group runs of
+	// any workflow; QueueRefs the head commits of branch's gh-readonly-queue refs, one for each
+	// entry the queue builds; QueueOrder its entries, first first.
+	QueueRuns() ([]*Run, error)
+	QueueRefs(branch string) ([]string, error)
+	QueueOrder(branch string) ([]QueueEntry, error)
+	// Dequeue takes a pull request out of the merge queue (an error when it is not in it);
+	// InMergeQueue says whether it is in it.
+	Dequeue(pr *PR) error
+	InMergeQueue(pr *PR) (bool, error)
+	BranchSHA(branch string) (string, error)
 
 	Whoami() (string, error)
 	UpdateRepo(settings map[string]any) error

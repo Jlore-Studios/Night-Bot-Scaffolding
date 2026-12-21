@@ -733,10 +733,19 @@ func TestFlow_AMergeQueueFailureMergesMainAndShipsThroughTheQueue(t *testing.T) 
 	git(t, other, "push", "-q", "origin", "main")
 	mainHead := git(t, other, "rev-parse", "HEAD")
 
+	// The queue's branch names the commit its build stands on (main's), not the pull request's head.
 	ev := &Event{}
 	json.Unmarshal([]byte(fmt.Sprintf(`{"workflow_run": {"id": 88, "name": "CI", "conclusion": "failure",
 		"head_branch": "gh-readonly-queue/main/pr-%d-%s", "head_sha": "abc", "html_url": "https://ci/88",
-		"head_repository": {"full_name": "o/r"}}}`, pr.Number, pr.Head.SHA)), ev)
+		"head_repository": {"full_name": "o/r"}}}`, pr.Number, mainHead)), ev)
+	// Still queued, the failure was a pull request's ahead of it: the queue builds it again without that.
+	if err := e.bot.Handle("workflow_run", ev); err != nil {
+		t.Fatal(err)
+	}
+	if mem := e.state().Peek(pr.Number); mem.CIRun != 0 || slices.Contains(e.gh.LabelsOf(pr.Number), "bot:revise") {
+		t.Fatalf("a failure while still queued is not its own: %+v", mem)
+	}
+	e.gh.Dequeue(pr) // the queue took it out: the failure is its own
 	if err := e.bot.Handle("workflow_run", ev); err != nil {
 		t.Fatal(err)
 	}
