@@ -159,4 +159,4 @@ off switches.
 
 ## License
 
-MIT: see [LICENSE](LICENSE).
+[Apache License 2.0](LICENSE). Copies taken before December 30, 2026 came with the Unlicense, and those terms still hold for them.
